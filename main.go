@@ -15,7 +15,7 @@ import (
 	"time"
 )
 
-var version = "0.1.0"
+var version = "0.2.0"
 
 const usage = `NoteTake server
 
@@ -29,6 +29,7 @@ Usage: notetake-server [-data folder] <command>
   student limit <username> <size>
   student close <username>       Take a student off the list
   student reopen <username>
+  storage attach                 Use a new files_folder from config.json, such as after moving to a NAS
   admin reset-password           Forget the control page's password and make a new setup code
   version
 
@@ -40,7 +41,7 @@ var errUsage = errors.New("usage")
 // How many arguments each command takes: at least and at most.
 var commands = map[string][2]int{
 	"serve": {0, 0}, "student list": {0, 0}, "student add": {2, 3}, "student import": {1, 1}, "student code": {1, 1},
-	"student limit": {2, 2}, "student close": {1, 1}, "student reopen": {1, 1}, "admin reset-password": {0, 0},
+	"student limit": {2, 2}, "student close": {1, 1}, "student reopen": {1, 1}, "admin reset-password": {0, 0}, "storage attach": {0, 0},
 }
 
 func main() {
@@ -73,7 +74,7 @@ func run(ctx context.Context, folder string, args []string) error {
 		fmt.Println(version)
 		return nil
 	}
-	if (command == "student" || command == "admin") && len(args) > 0 {
+	if (command == "student" || command == "admin" || command == "storage") && len(args) > 0 {
 		command, args = command+" "+args[0], args[1:]
 	}
 	count, known := commands[command]
@@ -92,7 +93,13 @@ func run(ctx context.Context, folder string, args []string) error {
 
 	switch command {
 	case "serve":
-		return serve(ctx, store, config)
+		return serve(ctx, store, config, config.filesFolder(folder))
+	case "storage attach":
+		_, err := attachFiles(ctx, store, config.filesFolder(folder))
+		if err == nil {
+			fmt.Println("Ready. If the old folder had notes, copy its content here before starting the server.")
+		}
+		return err
 	case "admin reset-password":
 		code, err := store.NewSetupCode(ctx, true)
 		if err == nil {
@@ -123,6 +130,9 @@ func run(ctx context.Context, folder string, args []string) error {
 		result, err := store.Import(ctx, list, config.defaultLimitBytes())
 		if err == nil {
 			fmt.Printf("%d added, %d already on the list and updated.\n", len(result.Codes), result.Updated)
+			for _, name := range result.Closing {
+				fmt.Printf("%s is on the list, but the account is closing. Use \"student reopen\" to keep it.\n", name)
+			}
 			printCodes(result.Codes...)
 		}
 		return err
@@ -161,9 +171,9 @@ func printStudents(ctx context.Context, store *Store) error {
 		return err
 	}
 	out := tabwriter.NewWriter(os.Stdout, 0, 0, 3, ' ', 0)
-	fmt.Fprintln(out, "USERNAME\tNAME\tCLASS\tLIMIT\tSTATUS")
+	fmt.Fprintln(out, "USERNAME\tNAME\tCLASS\tUSED\tLIMIT\tSTATUS")
 	for _, st := range list {
-		fmt.Fprintf(out, "%s\t%s\t%s\t%.1f GB\t%s\n", st.Username, st.Name, st.Class, float64(st.LimitBytes)/(1<<30), status(st))
+		fmt.Fprintf(out, "%s\t%s\t%s\t%.1f GB\t%.1f GB\t%s\n", st.Username, st.Name, st.Class, float64(st.UsedBytes)/(1<<30), float64(st.LimitBytes)/(1<<30), status(st))
 	}
 	return out.Flush()
 }
@@ -205,12 +215,19 @@ func printSetupCode(c Config, code string) {
 	fmt.Printf("\n  Setup code: %s\n  Open %s and enter it to set the admin password.\n\n", code, c.adminURL())
 }
 
-func serve(ctx context.Context, store *Store, config Config) error {
+func serve(ctx context.Context, store *Store, config Config, folder string) error {
+	files, err := openFiles(ctx, store, folder)
+	if err != nil {
+		return err
+	}
+	if err := files.check(); err != nil {
+		log.Printf("%v. Students can log in, but not sync. If this folder is new, run \"notetake-server storage attach\".", err)
+	}
 	code, err := store.NewSetupCode(ctx, false)
 	if err != nil {
 		return err
 	}
-	s := newServer(store, config)
+	s := newServer(store, config, files)
 	ctx, stop := context.WithCancel(ctx)
 	defer stop()
 	failed := make(chan error, 2)
@@ -231,6 +248,9 @@ func serve(ctx context.Context, store *Store, config Config) error {
 	go func() {
 		for {
 			if err := store.Cleanup(ctx); err != nil && ctx.Err() == nil {
+				log.Printf("cleanup: %v", err)
+			}
+			if err := files.clean(ctx, store); err != nil && ctx.Err() == nil {
 				log.Printf("cleanup: %v", err)
 			}
 			select {

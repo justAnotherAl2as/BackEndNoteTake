@@ -21,6 +21,10 @@ type Config struct {
 	TLSKey        string  `json:"tls_key"`
 	// BehindProxy is for a program on this machine that adds HTTPS, such as Caddy or a Cloudflare Tunnel.
 	BehindProxy bool `json:"behind_proxy"`
+	// NetBird allows plain HTTP on 100.64.x.x to 100.127.x.x. Only for the demo: other networks use this range too.
+	NetBird bool `json:"netbird"`
+	// FilesFolder is where note files go, such as a folder on a NAS. Empty means "files" in the data folder.
+	FilesFolder string `json:"files_folder"`
 }
 
 func defaultConfig() Config {
@@ -74,8 +78,8 @@ func (c Config) check() error {
 		if c.BehindProxy && !ip.IsLoopback() {
 			return fmt.Errorf("with behind_proxy, %s must start with 127.0.0.1, so nobody can go around the proxy", setting.name)
 		}
-		if !c.hasTLS() && !ip.IsLoopback() && !netbird.Contains(ip) {
-			return fmt.Errorf("%s: passwords would travel unencrypted. Set tls_cert and tls_key, or use 127.0.0.1 or a NetBird address", setting.name)
+		if !c.hasTLS() && !ip.IsLoopback() && !(c.NetBird && netbird.Contains(ip)) {
+			return fmt.Errorf("%s: passwords would travel unencrypted. Set tls_cert and tls_key, use 127.0.0.1, or use a NetBird address with netbird set to true", setting.name)
 		}
 	}
 	return nil

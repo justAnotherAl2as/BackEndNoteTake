@@ -22,6 +22,15 @@ func (s *server) api() http.Handler {
 	mux.HandleFunc("POST /api/password", s.answer(s.signedIn(s.changePassword)))
 	mux.HandleFunc("GET /api/devices", s.answer(s.signedIn(s.devices)))
 	mux.HandleFunc("DELETE /api/devices/{id}", s.answer(s.signedIn(s.removeDevice)))
+	mux.HandleFunc("GET /api/notes", s.answer(s.signedIn(s.listNotes)))
+	mux.HandleFunc("PUT /api/notes/{id}", s.answer(s.signedIn(s.saveNote)))
+	mux.HandleFunc("DELETE /api/notes/{id}", s.answer(s.signedIn(s.deleteNote)))
+	mux.HandleFunc("GET /api/notes/{id}/versions", s.answer(s.signedIn(s.listVersions)))
+	mux.HandleFunc("DELETE /api/notes/{id}/versions", s.answer(s.signedIn(s.forgetHistory)))
+	mux.HandleFunc("GET /api/notes/{id}/versions/{version}", s.answer(s.signedIn(s.versionFiles)))
+	mux.HandleFunc("POST /api/files/missing", s.answer(s.signedIn(s.missingFiles)))
+	mux.HandleFunc("PUT /api/files/{hash}", s.answer(s.signedIn(s.putFile)))
+	mux.HandleFunc("GET /api/files/{hash}", s.answer(s.signedIn(s.getFile)))
 	// The AGPL gives everyone who uses the server the right to its source code.
 	mux.Handle("GET /source", http.RedirectHandler(sourceCode, http.StatusFound))
 	return headers(mux)
@@ -56,11 +65,17 @@ type accountInfo struct {
 	Name       string `json:"name"`
 	LimitBytes int64  `json:"limitBytes"`
 	ClosesAt   int64  `json:"closesAt"`
+	UsedBytes  int64  `json:"usedBytes"`
+	OldBytes   int64  `json:"oldBytes"` // The part of UsedBytes that is history, trash and unfinished uploads.
 }
 
 func (s *server) accountInfo(r *http.Request, id string) (any, error) {
 	st, err := s.store.Student(r.Context(), id)
-	return accountInfo{st.ID, st.Username, st.Name, st.LimitBytes, st.ClosesAt}, err
+	if err != nil {
+		return nil, err
+	}
+	current, err := s.store.CurrentBytes(r.Context(), id)
+	return accountInfo{st.ID, st.Username, st.Name, st.LimitBytes, st.ClosesAt, st.UsedBytes, max(st.UsedBytes-current, 0)}, err
 }
 
 func (s *server) welcome(r *http.Request, id, token string) (any, error) {

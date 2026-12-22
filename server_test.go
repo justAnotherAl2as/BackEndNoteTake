@@ -20,6 +20,7 @@ type world struct {
 	store *Store
 	api   http.Handler
 	admin http.Handler
+	files *fileStore
 	clock time.Time
 }
 
@@ -31,7 +32,12 @@ func newWorld(t *testing.T) *world {
 	t.Cleanup(func() { store.Close() })
 	w := &world{T: t, store: store, clock: time.Now()}
 	store.now = func() time.Time { return w.clock }
-	s := newServer(store, defaultConfig())
+	files, err := openFiles(context.Background(), store, t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	s := newServer(store, defaultConfig(), files)
+	w.files = files
 	w.api, w.admin = s.api(), s.admin()
 	return w
 }
@@ -183,7 +189,7 @@ func TestGuessingGetsSlower(t *testing.T) {
 
 func TestCancelledGuessesStillCount(t *testing.T) {
 	s := newWorld(t)
-	srv := newServer(s.store, defaultConfig())
+	srv := newServer(s.store, defaultConfig(), s.files)
 	r := httptest.NewRequest("POST", "/", nil)
 	for range 5 {
 		srv.guessPassword(r, "x", func() error { return context.Canceled })
@@ -254,7 +260,7 @@ func TestClosing(t *testing.T) {
 	if w.want(200, w.api, "GET", "/api/account", token, nil)["closesAt"].(float64) == 0 {
 		t.Fatal("the app is not told")
 	}
-	if _, err := w.store.NewCode(ctx, anna.ID); !errors.Is(err, errClosing) {
+	if _, err := w.store.NewCode(ctx, anna.ID); err != nil { // Forgot the password, still needs the notes.
 		t.Fatal(err)
 	}
 	w.clock = w.clock.Add(closingTime - time.Hour)
@@ -291,6 +297,12 @@ func TestImport(t *testing.T) {
 	if !anna.Joined || anna.Class != "8b" || anna.Devices != 1 {
 		t.Fatal(anna)
 	}
+	// A file without classes leaves them alone.
+	list, _ = readStudentList([]byte("username,name\nanna,Anna Berg\n"))
+	w.store.Import(ctx, list, 1<<30)
+	if anna, _ = w.store.StudentByUsername(ctx, "anna"); anna.Class != "8b" {
+		t.Fatal("the import removed the class")
+	}
 	// One bad line: nothing is added.
 	list, _ = readStudentList([]byte("username,name\nfine,Fine\nnot ok,Bad\n"))
 	if _, err := w.store.Import(ctx, list, 1<<30); err == nil {
@@ -318,9 +330,39 @@ func TestPlainHTTPIsOnlyForSafeAddresses(t *testing.T) {
 	for address, ok := range map[string]bool{"127.0.0.1:1": true, "100.90.1.2:1": true, "0.0.0.0:1": false, "192.168.1.5:1": false, "[::]:1": false, ":1": false} {
 		c := defaultConfig()
 		c.Listen = address
+		c.NetBird = true
 		if (c.check() == nil) != ok {
 			t.Error(address, c.check())
 		}
+	}
+}
+
+func TestNetBirdNeedsItsSwitch(t *testing.T) {
+	c := defaultConfig()
+	c.Listen = "100.90.1.2:1"
+	if c.check() == nil {
+		t.Fatal("plain HTTP on 100.64.0.0/10 without the switch")
+	}
+}
+
+func TestOneStudentCantSlowDownTheSchool(t *testing.T) {
+	w := newWorld(t)
+	code := w.add("anna").Code
+	for range 100 {
+		w.want(403, w.api, "POST", "/api/join", "", map[string]string{"code": "wrong", "password": goodPassword})
+	}
+	w.join(code, goodPassword)
+}
+
+func TestImportNamesClosingStudents(t *testing.T) {
+	w := newWorld(t)
+	ctx := context.Background()
+	w.join(w.add("anna").Code, goodPassword)
+	anna, _ := w.store.StudentByUsername(ctx, "anna")
+	w.store.CloseStudent(ctx, anna.ID)
+	result, err := w.store.Import(ctx, []NewStudent{{Username: "anna", Name: "Anna Berg"}}, 1<<30)
+	if err != nil || len(result.Closing) != 1 || result.Closing[0] != "Anna Berg" || result.Updated != 0 {
+		t.Fatal(result, err)
 	}
 }
 

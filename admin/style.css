@@ -19,6 +19,7 @@ form.card { max-width: 420px; margin: 5vh auto; }
 label { display: block; margin: 12px 0; }
 label span { display: block; margin-bottom: 4px; }
 label input { width: 100%; }
+.warning { border-color: var(--bad); color: var(--bad); }
 .quiet { color: var(--quiet); font-size: 14px; }
 .bar { display: flex; flex-wrap: wrap; gap: 10px; }
 #search { flex: 1 1 200px; }

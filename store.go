@@ -28,7 +28,6 @@ var (
 	errNotFound   = errors.New("not found")
 	errTaken      = errors.New("this username is already on the list")
 	errBadCode    = errors.New("this code is wrong, used or expired")
-	errClosing    = errors.New("this account is closing")
 	usernameRules = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{1,63}$`)
 )
 
@@ -65,6 +64,49 @@ CREATE TABLE admin_sessions (
 CREATE TABLE settings (
 	name  TEXT PRIMARY KEY,
 	value TEXT NOT NULL
+) STRICT;
+`, `
+CREATE TABLE notes (
+	student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+	id         TEXT NOT NULL,
+	current    INTEGER NOT NULL, -- the number of the current version
+	PRIMARY KEY (student_id, id)
+) STRICT;
+CREATE TABLE versions (
+	student_id  TEXT NOT NULL,
+	note_id     TEXT NOT NULL,
+	number      INTEGER NOT NULL, -- for order and display only: after a restored backup, numbers can repeat
+	hash        TEXT NOT NULL,    -- identifies the content, see versionID
+	kind        TEXT NOT NULL CHECK (kind IN ('normal', 'conflict', 'deleted')),
+	base        TEXT NOT NULL,    -- the version this one was made from
+	device_id   TEXT NOT NULL,
+	device_name TEXT NOT NULL,
+	edited_at   INTEGER NOT NULL,
+	created_at  INTEGER NOT NULL,
+	PRIMARY KEY (student_id, note_id, number),
+	FOREIGN KEY (student_id, note_id) REFERENCES notes(student_id, id) ON DELETE CASCADE
+) STRICT;
+CREATE TABLE version_files (
+	student_id TEXT NOT NULL,
+	note_id    TEXT NOT NULL,
+	number     INTEGER NOT NULL,
+	name       TEXT NOT NULL,
+	hash       TEXT NOT NULL,
+	PRIMARY KEY (student_id, note_id, number, name),
+	FOREIGN KEY (student_id, note_id, number) REFERENCES versions(student_id, note_id, number) ON DELETE CASCADE
+) STRICT;
+CREATE INDEX version_files_by_hash ON version_files(student_id, hash);
+CREATE TABLE files (
+	student_id TEXT NOT NULL REFERENCES students(id) ON DELETE CASCADE,
+	hash       TEXT NOT NULL,
+	size       INTEGER NOT NULL,           -- on disk, compressed
+	was_used   INTEGER NOT NULL DEFAULT 0, -- 1 once a version contained it
+	idle_since INTEGER NOT NULL,           -- 0 while a version contains it
+	PRIMARY KEY (student_id, hash)
+) STRICT;
+CREATE TABLE erase_folders ( -- files of deleted accounts
+	student_id TEXT PRIMARY KEY,
+	erase_at   INTEGER NOT NULL
 ) STRICT;
 `}
 
@@ -156,6 +198,7 @@ type Student struct {
 	CodeUntil  int64  `json:"codeUntil"` // Unix seconds, 0 without a usable code.
 	ClosesAt   int64  `json:"closesAt"`  // Unix seconds, 0 while not closing.
 	Devices    int    `json:"devices"`   // Signed-in devices.
+	UsedBytes  int64  `json:"usedBytes"` // Counts towards the limit, old versions included.
 }
 
 // NewStudent is one line of the student list. LimitBytes 0 means "not given".
@@ -183,7 +226,8 @@ func (n *NewStudent) clean() error {
 
 const studentColumns = `s.id, s.username, s.name, s.class, s.limit_bytes, s.password_hash <> '', s.closes_at,
 	COALESCE((SELECT expires_at FROM codes c WHERE c.student_id = s.id AND c.expires_at > ?1), 0),
-	(SELECT COUNT(*) FROM devices d WHERE d.student_id = s.id AND d.used_at > ?2)`
+	(SELECT COUNT(*) FROM devices d WHERE d.student_id = s.id AND d.used_at > ?2),
+	(SELECT COALESCE(SUM(f.size), 0) FROM files f WHERE f.student_id = s.id AND (f.idle_since = 0 OR f.was_used = 0))`
 
 func (s *Store) studentArgs(more ...any) []any {
 	return append([]any{s.now().Unix(), s.now().Add(-deviceIdleLife).Unix()}, more...)
@@ -191,7 +235,7 @@ func (s *Store) studentArgs(more ...any) []any {
 
 func scanStudent(row interface{ Scan(...any) error }) (Student, error) {
 	var st Student
-	err := row.Scan(&st.ID, &st.Username, &st.Name, &st.Class, &st.LimitBytes, &st.Joined, &st.ClosesAt, &st.CodeUntil, &st.Devices)
+	err := row.Scan(&st.ID, &st.Username, &st.Name, &st.Class, &st.LimitBytes, &st.Joined, &st.ClosesAt, &st.CodeUntil, &st.Devices, &st.UsedBytes)
 	if errors.Is(err, sql.ErrNoRows) {
 		err = errNotFound
 	}
@@ -277,12 +321,15 @@ func (s *Store) AddStudent(ctx context.Context, n NewStudent, defaultLimit int64
 type ImportResult struct {
 	Codes   []Code `json:"codes"`   // One for each new student.
 	Updated int    `json:"updated"` // Students already on the list whose name, class or limit was refreshed.
+	// Names of students in the file whose accounts are closing. An old file could list someone who was removed on
+	// purpose, so the admin decides whether to put them back.
+	Closing []string `json:"closing"`
 }
 
 // Import adds a whole list, or nothing if one line is wrong. Students already on the list keep their account.
 // Nobody is removed: a list with a missing line must never close an account.
 func (s *Store) Import(ctx context.Context, list []NewStudent, defaultLimit int64) (ImportResult, error) {
-	result := ImportResult{Codes: []Code{}}
+	result := ImportResult{Codes: []Code{}, Closing: []string{}}
 	seen := map[string]bool{}
 	for i := range list {
 		if err := list[i].clean(); err != nil {
@@ -295,13 +342,18 @@ func (s *Store) Import(ctx context.Context, list []NewStudent, defaultLimit int6
 	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		for _, n := range list {
-			err := changed(tx.Exec("UPDATE students SET name = ?1, class = ?2, limit_bytes = CASE WHEN ?3 > 0 THEN ?3 ELSE limit_bytes END WHERE username = ?4",
-				n.Name, n.Class, n.LimitBytes, n.Username))
+			var closes int64
+			err := tx.QueryRow("UPDATE students SET name = ?1, class = CASE WHEN ?2 <> '' THEN ?2 ELSE class END, limit_bytes = CASE WHEN ?3 > 0 THEN ?3 ELSE limit_bytes END WHERE username = ?4 RETURNING closes_at",
+				n.Name, n.Class, n.LimitBytes, n.Username).Scan(&closes)
+			if err == nil && closes != 0 {
+				result.Closing = append(result.Closing, n.Name)
+				continue
+			}
 			if err == nil {
 				result.Updated++
 				continue
 			}
-			if !errors.Is(err, errNotFound) {
+			if !errors.Is(err, sql.ErrNoRows) {
 				return err
 			}
 			if n.LimitBytes == 0 {
@@ -316,26 +368,23 @@ func (s *Store) Import(ctx context.Context, list []NewStudent, defaultLimit int6
 		return nil
 	})
 	if err != nil {
-		return ImportResult{Codes: []Code{}}, err
+		return ImportResult{Codes: []Code{}, Closing: []string{}}, err
 	}
 	return result, nil
 }
 
-// NewCode replaces the student's unused code. For a student who already joined, it is a password reset code.
+// NewCode replaces the student's unused code. For a student who already joined, it is a
+// password reset code. Closing accounts get one too, so the student can still fetch the notes.
 func (s *Store) NewCode(ctx context.Context, id string) (Code, error) {
 	var code Code
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var n NewStudent
-		var closes int64
-		err := tx.QueryRow("SELECT username, name, class, closes_at FROM students WHERE id = ?", id).Scan(&n.Username, &n.Name, &n.Class, &closes)
+		err := tx.QueryRow("SELECT username, name, class FROM students WHERE id = ?", id).Scan(&n.Username, &n.Name, &n.Class)
 		if errors.Is(err, sql.ErrNoRows) {
 			return errNotFound
 		}
 		if err != nil {
 			return err
-		}
-		if closes != 0 {
-			return errClosing
 		}
 		code, err = s.newCode(tx, id, n)
 		return err
@@ -379,6 +428,10 @@ func (s *Store) SignOutAll(ctx context.Context, id string) error {
 func (s *Store) Cleanup(ctx context.Context) error {
 	now := s.now()
 	return s.write(ctx, func(tx *sql.Tx) error {
+		if _, err := tx.Exec("INSERT OR IGNORE INTO erase_folders SELECT id, ? FROM students WHERE closes_at <> 0 AND closes_at <= ?",
+			now.Add(unusedFileLife).Unix(), now.Unix()); err != nil {
+			return err
+		}
 		for _, q := range []struct {
 			query string
 			limit time.Time
@@ -392,7 +445,7 @@ func (s *Store) Cleanup(ctx context.Context) error {
 				return err
 			}
 		}
-		return nil
+		return thinHistory(tx, now)
 	})
 }
 
@@ -550,6 +603,10 @@ func (s *Store) setting(ctx context.Context, name string) (string, error) {
 		err = nil
 	}
 	return value, err
+}
+
+func (s *Store) putSetting(ctx context.Context, name, value string) error {
+	return s.write(ctx, func(tx *sql.Tx) error { return putSetting(tx, name, value) })
 }
 
 func putSetting(tx *sql.Tx, name, value string) error {

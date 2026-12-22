@@ -51,7 +51,7 @@ async function run(button, action, show = say) {
 
 const day = (seconds) => new Date(seconds * 1000).toLocaleDateString(language);
 const size = (bytes) => bytes < 2 ** 30
-  ? Math.round(bytes / 2 ** 20) + " MB"
+  ? Math.ceil(bytes / 2 ** 20) + " MB"
   : (bytes / 2 ** 30).toLocaleString(language, { maximumFractionDigits: 1 }) + " GB";
 
 /* ---------- Dialogs ---------- */
@@ -88,13 +88,13 @@ const field = (label, props = {}) => {
   return [input, make("label", {}, make("span", { textContent: label }), input)];
 };
 
-function showCodes(codes) {
+function showCodes(codes, note = "") {
   const slips = codes.map((c) => make("div", { className: "slip" },
     make("p", { textContent: `${c.name} (${c.username})${c.class ? ", " + c.class : ""}` }),
     ...(state.address ? [make("p", { textContent: `${t.server}: ${state.address}` })] : []),
     make("p", {}, `${t.code}: `, make("code", { textContent: c.code })),
     make("p", { className: "quiet", textContent: `${t.validUntil} ${day(c.expiresAt)}` })));
-  open(t.codesTitle(codes.length), [make("p", { className: "hint", textContent: t.codesHint }), ...slips],
+  open(t.codesTitle(codes.length), [make("p", { className: "hint", textContent: note }), make("p", { className: "hint", textContent: t.codesHint }), ...slips],
     make("button", { type: "button", textContent: t.print, onclick: () => print() }), cancelButton(t.close));
 }
 
@@ -113,7 +113,7 @@ function showStudents() {
   $("empty").hidden = students.length > 0;
   document.querySelector(".scroll").hidden = students.length === 0;
   $("list").replaceChildren(...shown.map((s) => make("tr", {},
-    ...[s.name, s.username, s.class, size(s.limitBytes), status(s)].map((text) => make("td", { textContent: text })),
+    ...[s.name, s.username, s.class, t.used(size(s.usedBytes), size(s.limitBytes)), status(s)].map((text) => make("td", { textContent: text })),
     make("td", {}, make("button", { textContent: t.manage, ariaLabel: `${t.manage}: ${s.name}`, onclick: () => manage(s) })))));
 }
 
@@ -136,7 +136,9 @@ function addStudent() {
 
 async function importFile(file) {
   const result = await ask("import", file);
-  if (result.codes.length) showCodes(result.codes);
+  const note = result.closing.length ? t.stillClosing(result.closing.join(", ")) : "";
+  if (result.codes.length) showCodes(result.codes, note);
+  else if (note) open(t.importedTitle, [make("p", { textContent: note })], cancelButton(t.close));
   say(t.imported(result.codes.length, result.updated));
   await load();
 }
@@ -149,10 +151,11 @@ function manage(s) {
   const items = [];
   if (s.closesAt) {
     items.push(actionButton(t.reopen, does(async () => { await ask(path + "reopen", {}); closeDialog(); }), ""));
-  } else {
-    items.push(s.joined
-      ? item(t.resetPassword, () => confirmAction(t.resetPassword, t.resetAsk(s.name), newCode))
-      : actionButton(t.newCode, newCode, ""));
+  }
+  items.push(s.joined
+    ? item(t.resetPassword, () => confirmAction(t.resetPassword, t.resetAsk(s.name), newCode))
+    : actionButton(t.newCode, newCode, ""));
+  if (!s.closesAt) {
     items.push(item(t.changeLimit, () => {
       const [limit, label] = field(t.limit, { value: size(s.limitBytes) });
       open(`${t.changeLimit}: ${s.name}`, [label], cancelButton(),
@@ -187,6 +190,7 @@ async function start() {
     state = await ask("state");
     $("school").textContent = document.title = state.name;
     for (const screen of ["setup", "login", "ready"]) $(screen).hidden = state.screen !== screen;
+    $("storage").hidden = state.storage !== "unavailable";
     $("logout").hidden = state.screen !== "ready";
     $("version").textContent = state.version ? `NoteTake server ${state.version} ·` : "";
     if (state.screen === "ready") return load();

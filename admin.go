@@ -88,6 +88,10 @@ func (s *server) adminState(_ http.ResponseWriter, r *http.Request) (any, error)
 	}
 	state["screen"] = "ready"
 	state["version"] = version
+	state["storage"] = "ok"
+	if err := errors.Join(s.files.check(), s.files.checkSpace()); err != nil {
+		state["storage"] = "unavailable"
+	}
 	state["address"] = s.config.PublicAddress
 	state["defaultLimitBytes"] = s.config.defaultLimitBytes()
 	return state, nil
@@ -122,7 +126,7 @@ func (s *server) adminLogin(w http.ResponseWriter, r *http.Request) (any, error)
 	if err := readJSON(w, r, &in); err != nil {
 		return nil, err
 	}
-	return nil, s.guessPassword(r, "admin", func() error {
+	return nil, s.guessPassword(r, adminName, func() error {
 		hash, err := s.store.AdminPasswordHash(r.Context())
 		if err != nil {
 			return err
