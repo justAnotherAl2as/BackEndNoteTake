@@ -1,0 +1,6 @@
+/dist/
+/notetake-server
+*.exe
+/notetake-data/
+*.db
+*.db-*

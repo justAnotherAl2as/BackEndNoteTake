@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NoteTake</title>
+<link rel="stylesheet" href="style.css">
+<script src="text.js" defer></script>
+<script src="page.js" defer></script>
+</head>
+<body>
+<header>
+  <h1 id="school">NoteTake</h1>
+  <select id="language" aria-label="Language / Sprache"><option value="en">English</option><option value="de">Deutsch</option></select>
+  <button id="logout" data-t="signOut" hidden></button>
+</header>
+
+<main>
+  <form id="setup" class="card" hidden>
+    <h2 data-t="setupTitle"></h2>
+    <p data-t="setupHelp"></p>
+    <label><span data-t="setupCode"></span><input name="code" autocomplete="off" required></label>
+    <label><span data-t="newPassword"></span><input name="password" type="password" autocomplete="new-password" minlength="10" maxlength="200" required></label>
+    <label><span data-t="repeatPassword"></span><input name="repeat" type="password" autocomplete="new-password" required></label>
+    <button class="main" data-t="setPassword"></button>
+  </form>
+
+  <form id="login" class="card" hidden>
+    <h2 data-t="loginTitle"></h2>
+    <label><span data-t="password"></span><input name="password" type="password" autocomplete="current-password" required></label>
+    <button class="main" data-t="signIn"></button>
+    <p class="quiet" data-t="forgot"></p>
+  </form>
+
+  <section id="ready" hidden>
+    <div class="bar">
+      <input id="search" type="search" data-t-placeholder="search">
+      <button id="add" class="main" data-t="addStudent"></button>
+      <button id="import" data-t="importList"></button>
+      <input id="file" type="file" accept=".csv,text/csv" hidden>
+    </div>
+    <p id="count" class="quiet"></p>
+    <div class="scroll">
+      <table>
+        <thead><tr><th data-t="name"></th><th data-t="username"></th><th data-t="class"></th><th data-t="limit"></th><th data-t="status"></th><th></th></tr></thead>
+        <tbody id="list"></tbody>
+      </table>
+    </div>
+    <p id="empty" class="card" data-t="empty" hidden></p>
+  </section>
+</main>
+
+<footer class="quiet"><span id="version"></span> <a href="/source" data-t="source"></a></footer>
+<p id="message" role="status" hidden></p>
+
+<dialog id="dialog"><form method="dialog"><h2></h2><div class="body"></div><p class="error" role="alert"></p><div class="buttons"></div></form></dialog>
+</body>
+</html>

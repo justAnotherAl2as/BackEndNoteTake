@@ -1,0 +1,50 @@
+:root { color-scheme: light dark; --back: #f4f5f8; --card: #fff; --text: #1d2433; --quiet: #5d677b; --line: #d9dde6; --main: #2f5bd8; --on-main: #fff; --bad: #b3261e; }
+@media (prefers-color-scheme: dark) { :root { --back: #161922; --card: #20242f; --text: #e8ebf2; --quiet: #a3acbe; --line: #363c4b; --main: #8fabff; --on-main: #10182e; --bad: #ff9d94; } }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+body { margin: 0; font: 15px/1.5 system-ui, sans-serif; background: var(--back); color: var(--text); }
+header, main, footer { max-width: 1100px; margin: 0 auto; padding: 16px; }
+header { display: flex; align-items: center; gap: 10px; }
+h1 { font-size: 20px; margin: 0 auto 0 0; overflow-wrap: anywhere; }
+h2 { font-size: 18px; margin: 0 0 8px; }
+button, input, select { font: inherit; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 8px 12px; }
+button { cursor: pointer; }
+button:hover { border-color: var(--main); }
+button:disabled { opacity: .5; cursor: default; }
+button.main { background: var(--main); border-color: var(--main); color: var(--on-main); }
+button.bad { color: var(--bad); }
+:focus-visible { outline: 2px solid var(--main); outline-offset: 2px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+form.card { max-width: 420px; margin: 5vh auto; }
+label { display: block; margin: 12px 0; }
+label span { display: block; margin-bottom: 4px; }
+label input { width: 100%; }
+.quiet { color: var(--quiet); font-size: 14px; }
+.bar { display: flex; flex-wrap: wrap; gap: 10px; }
+#search { flex: 1 1 200px; }
+.scroll { overflow-x: auto; background: var(--card); border: 1px solid var(--line); border-radius: 12px; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 8px 14px; border-bottom: 1px solid var(--line); }
+th { font-size: 13px; color: var(--quiet); font-weight: 600; }
+tbody tr:last-child td { border-bottom: 0; }
+td:last-child { text-align: right; }
+td:nth-child(n+2) { white-space: nowrap; }
+code { font: 600 15px ui-monospace, Consolas, monospace; white-space: nowrap; }
+dialog { width: min(560px, calc(100vw - 24px)); max-height: 90vh; background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 12px; padding: 20px; }
+dialog::backdrop { background: rgb(0 0 0 / .45); }
+.buttons { display: flex; flex-wrap: wrap; justify-content: flex-end; gap: 10px; margin-top: 16px; }
+.menu { display: grid; gap: 8px; }
+.menu button { text-align: left; }
+.error { color: var(--bad); margin: 8px 0 0; }
+.error:empty { display: none; }
+#message { position: fixed; left: 50%; bottom: 20px; transform: translateX(-50%); margin: 0; max-width: 90vw; background: var(--text); color: var(--back); border-radius: 8px; padding: 10px 16px; }
+
+/* Printing the codes: one slip per student, to cut apart. */
+.slip { border-bottom: 1px dashed var(--line); padding: 10px 0; }
+.slip p { margin: 0; }
+@media print {
+  :root { color-scheme: light; --back: #fff; --card: #fff; --text: #000; --quiet: #333; --line: #999; }
+  body > :not(dialog), .buttons, dialog h2, dialog .hint { display: none !important; }
+  dialog { position: absolute; inset: 0 auto auto 0; margin: 0; width: 100%; height: auto; max-width: none; max-height: none; border: 0; padding: 0; overflow: visible; }
+  .slip { break-inside: avoid; }
+}
